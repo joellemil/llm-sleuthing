@@ -1,0 +1,455 @@
+---
+title: "Claude isn't stalling, it's sleuthing"
+subtitle: "What does it mean for a large language model to 'think'?"
+author: "Joelle Millar"
+date: "08 December 2026"
+lang: en-GB
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 2
+    number-sections: false
+    embed-resources: true
+    smooth-scroll: true
+    fig-align: center
+    fig-cap-location: bottom
+    tbl-cap-location: top
+execute:
+  warning: false
+  message: false
+  echo: false
+editor:
+  markdown:
+    wrap: 72
+---
+
+```{=html}
+<style>
+:root {
+  --clay: #D97757;
+  --clay-dark: #9E4A30;
+  --paper: #F4F3EE;
+  --stone: #B1ADA1;
+  --ink: #2F2D29;
+  --muted: #66635A;
+}
+body { background: var(--paper); color: var(--ink); line-height: 1.72; }
+#title-block-header { max-width: 900px; margin: 0 auto 2.5rem; padding: 2.5rem 1rem 1.75rem; }
+#title-block-header .title { color: var(--clay); font-weight: 750; letter-spacing: -0.035em; }
+#title-block-header .subtitle { color: var(--ink); font-weight: 450; }
+main.content { max-width: 850px; }
+h2, h3, h4 { color: var(--clay-dark); letter-spacing: -0.015em; }
+h2 { margin-top: 3rem; padding-bottom: .45rem; border-bottom: 2px solid var(--stone); }
+h3 { margin-top: 2rem; }
+a, a:hover { color: var(--clay-dark); }
+blockquote { border-left: 4px solid var(--clay); background: #fff; padding: .9rem 1.15rem; color: var(--ink); }
+.callout { border-radius: 12px; background: #fff; }
+.eyebrow { color: var(--clay-dark); text-transform: uppercase; letter-spacing: .12em; font-size: .76rem; font-weight: 700; }
+.lead { font-size: 1.12rem; }
+.hero-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: 1.5rem 0 2rem; }
+.hero-stat, .interactive-panel { background: #fff; border: 1px solid var(--stone); border-radius: 14px; padding: 1.2rem 1.35rem; }
+.hero-stat { border-top: 5px solid var(--clay); }
+.hero-stat .word { color: var(--clay-dark); font-size: 1.5rem; font-weight: 750; }
+.hero-stat .label { color: var(--muted); font-size: .92rem; }
+.interactive-panel { max-width: 680px; margin: 1.5rem auto 2rem; }
+.interactive-panel label { font-weight: 600; display: block; margin-top: .8rem; }
+.interactive-panel input[type="range"] { width: 100%; accent-color: var(--clay); }
+.big-number { color: var(--clay-dark); font-size: 2.25rem; font-weight: 750; }
+.small-note { color: var(--muted); font-size: .88rem; }
+th { color: var(--clay-dark); }
+@media (max-width: 600px) { .hero-stats { grid-template-columns: 1fr; } }
+</style>
+```
+
+```{=html}
+<div class="eyebrow">ML Explainer · Large Language Models</div>
+
+<div class="lead">
+
+A practical guide to 'thinking' in LLMs: chain of thought, how reasoning models are trained, what it costs, and when a better prompt is the smarter move. 
+</div>
+
+<div class="hero-stats">
+  <div class="hero-stat">
+    <div class="word">Sleuth <span class="small-note">/slooth/ · noun </span></div>
+    <div class="label">A detective or investigator</div>
+  </div>
+  <div class="hero-stat">
+    <div class="word">To sleuth <span class="small-note"> verb </span></div>
+    <div class="label">To investigate or track down clues</div>
+  </div>
+</div>
+```
+
+## 1. One piece of text at a time
+
+A large language model (LLM), such as the one behind Claude or ChatGPT,
+writes by guessing what comes next. It does this one **token** (a word
+or part of a word) at a time, using patterns learned from huge amounts
+of text.
+
+Ask it to finish "The capital of France is..." and *Paris* is a very
+likely guess. Try it:
+
+
+```{=html}
+<div class="interactive-panel" id="token-demo">
+  <h3 style="margin-top:0">Watch a sentence being generated</h3>
+
+  <p class="small-note">
+    At each step, the model estimates the probability of possible
+    next tokens. Select the button to reveal the next token.
+  </p>
+
+  <div style="background:var(--paper); padding:1rem; border-radius:10px; margin:1rem 0;">
+    <div class="small-note">YOUR PROMPT</div>
+    <p style="margin-bottom:0; font-size:1.05rem;">
+      The capital of France is<span id="generated-text"
+      style="color:var(--clay-dark); font-weight:750;"></span><span
+      id="cursor" style="color:var(--clay); font-weight:750"> _</span>
+    </p>
+  </div>
+
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <strong>Next-token probabilities</strong>
+    <span class="small-note" id="step-count">Step 0 of 2</span>
+  </div>
+
+  <div id="probability-options" style="margin:1rem 0;"></div>
+
+  <p class="small-note" id="step-explanation" aria-live="polite">
+    The model considers several possible next tokens before generating one.
+  </p>
+
+  <div style="display:flex; gap:.6rem; flex-wrap:wrap; margin-top:1rem;">
+    <button id="next-token" type="button"
+      style="background:var(--clay-dark); color:white; border:0;
+      padding:.65rem 1rem; border-radius:7px; cursor:pointer;">
+      Generate next token →
+    </button>
+    <button id="reset-token" type="button"
+      style="background:white; color:var(--ink); border:1px solid var(--stone);
+      padding:.65rem 1rem; border-radius:7px; cursor:pointer;">
+      Start again
+    </button>
+  </div>
+
+  <p class="small-note" style="margin-top:1rem;">
+    <strong>Note:</strong> These probabilities are illustrative, not
+    outputs from an actual language model. Real token probabilities
+    depend on the model, prompt and decoding settings.
+  </p>
+</div>
+
+<script>
+(() => {
+  const root = document.getElementById("token-demo");
+  if (!root || root.dataset.initialized) return;
+  root.dataset.initialized = "true";
+
+  const steps = [
+    {
+      token: " Paris",
+      options: [
+        ["Paris", 92],
+        ["Lyon", 4],
+        ["Marseille", 2],
+        ["Other", 2]
+      ],
+      explanation:
+        "Given the prompt, Paris is the most probable next token in this illustrative example."
+    },
+    {
+      token: ".",
+      options: [
+        [".", 85],
+        [",", 8],
+        [" and", 4],
+        ["Other", 3]
+      ],
+      explanation:
+        "After generating Paris, the model predicts another token. Here, a full stop is the most probable continuation."
+    }
+  ];
+
+  let currentStep = 0;
+
+  const generated = root.querySelector("#generated-text");
+  const cursor = root.querySelector("#cursor");
+  const options = root.querySelector("#probability-options");
+  const count = root.querySelector("#step-count");
+  const explanation = root.querySelector("#step-explanation");
+  const next = root.querySelector("#next-token");
+  const reset = root.querySelector("#reset-token");
+
+  function render() {
+    generated.textContent = steps
+      .slice(0, currentStep)
+      .map(step => step.token)
+      .join("");
+
+    count.textContent = `Step ${currentStep} of ${steps.length}`;
+
+    if (currentStep < steps.length) {
+      const step = steps[currentStep];
+
+      options.innerHTML = step.options.map(([word, probability]) => {
+        const selected = word === step.options[0][0];
+
+        return `
+          <div style="margin:.75rem 0;">
+            <div style="display:flex; justify-content:space-between;
+              font-size:.92rem; margin-bottom:.25rem;">
+              <span>${word}</span>
+              <strong>${probability}%</strong>
+            </div>
+            <div style="height:9px; background:var(--paper);
+              border-radius:10px; overflow:hidden;">
+              <div style="height:100%; width:${probability}%;
+                background:${selected ? "var(--clay)" : "var(--stone)"};
+                border-radius:10px;"></div>
+            </div>
+          </div>`;
+      }).join("");
+
+      explanation.textContent = step.explanation;
+      next.disabled = false;
+      next.textContent = "Generate next token →";
+      next.style.opacity = "1";
+      cursor.style.display = "inline";
+    } else {
+      options.innerHTML = `
+        <div style="padding:1rem; background:var(--paper);
+          border-radius:10px; color:var(--clay-dark); font-weight:700;">
+          <span aria-hidden="true">✓</span> Sentence complete!
+        </div>`;
+      explanation.textContent =
+        "The model has generated the sentence one token at a time.";
+      next.disabled = true;
+      next.textContent = "Generation complete";
+      next.style.opacity = ".55";
+      cursor.style.display = "none";
+    }
+  }
+
+  next.addEventListener("click", () => {
+    if (currentStep < steps.length) {
+      currentStep++;
+      render();
+    }
+  });
+
+  reset.addEventListener("click", () => {
+    currentStep = 0;
+    render();
+  });
+
+  render();
+})();
+</script>
+```
+
+## 2. Thinking: showing the working
+
+Some questions are hard to answer in one leap. A model can work through intermediate steps before producing its answer, a bit like scribbling in a detective's notebook. Each step can help guide the next. This approach is called **chain of thought** reasoning. The working isn't always shown to the user, even when the model uses additional reasoning internally.
+
+> **Whodunnit?** Ava, Ben or Cleo took the last biscuit. Only one of
+> them is telling the truth. Ava says "Ben did it." Ben says "I didn't."
+> Cleo says "I didn't."
+
+| Suppose the culprit is... | Who is telling the truth? | Does it fit? |
+|---|---|---|
+| Ava | Ben and Cleo | No |
+| Ben | Ava and Cleo | No |
+| **Cleo** | **Only Ben** | **Yes** |
+
+Testing one suspect at a time makes the answer much easier to find.
+
+**How do models get good at this?** Models can learn from worked examples, or be further trained using feedback. For some problems, such as maths and coding, their answers can be checked automatically and rewarded when they are correct.
+
+::: {.callout-note title="A neat explanation can still be wrong"}
+One early mistake can send the whole investigation after the wrong
+suspect. The written steps may not even reflect how the model really
+reached its answer.
+:::
+
+## 3. The cost of thinking
+
+Every step the model writes takes time, electricity and often money,
+even when those steps are hidden from you. Here is an example using a
+made-up price of £10 per million tokens:
+
+| Amount of thinking per question | Cost of 1 question | Cost of 10,000 questions |
+|---|---|---|
+| A little (500 tokens) | half a penny | £50 |
+| A fair bit (3,000 tokens) | 3p | £300 |
+| A lot (10,000 tokens) | 10p | £1,000 |
+
+There is also a limit to how much a model can keep in view at once,
+called the **context window**. 
+
+## 4. Sometimes you just need a better question
+
+A **prompt** is what you give the model. Often, a clearer one helps more
+than extra thinking. A good prompt says:
+
+- **what** you want done
+- **background** the model needs
+- **how** the answer should look
+
+You can also include a few **examples** of good answers. This is called
+**few-shot prompting**. It guides this response but does not retrain the
+model.
+
+
+```{=html}
+<div class="interactive-panel" id="prompt-demo">
+  <h3 style="margin-top:0">Can you improve the prompt?</h3>
+
+  <p class="small-note">
+    Imagine you are building a system to classify customer reviews.
+    Select each prompt to see how additional instructions change
+    the expected response.
+  </p>
+
+  <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin:1rem 0;">
+    <button type="button" class="prompt-choice active" data-mode="vague">
+      Vague prompt
+    </button>
+    <button type="button" class="prompt-choice" data-mode="improved">
+      Improved prompt
+    </button>
+  </div>
+
+  <div style="background:var(--paper); padding:1rem; border-radius:10px;">
+    <div class="small-note">CUSTOMER REVIEW</div>
+    <blockquote style="margin:.5rem 0 1rem;">
+      "The delivery was quick, but the product broke after two days.
+      Very disappointing."
+    </blockquote>
+
+    <div class="small-note">PROMPT</div>
+    <p id="prompt-instruction" style="margin:.5rem 0 1rem;"></p>
+
+    <div class="small-note">ILLUSTRATIVE MODEL RESPONSE</div>
+    <div id="prompt-output" aria-live="polite"></div>
+  </div>
+
+  <p class="small-note" id="prompt-explanation" style="margin-top:1rem;">
+    A vague prompt leaves the model to decide how to interpret and
+    present the result.
+  </p>
+
+  <p class="small-note" style="margin-bottom:0;">
+    These are illustrative responses, not outputs from a live model.
+  </p>
+</div>
+
+<style>
+#prompt-demo .prompt-choice {
+  background:white;
+  color:var(--ink);
+  border:1px solid var(--stone);
+  padding:.6rem .8rem;
+  border-radius:7px;
+  cursor:pointer;
+}
+#prompt-demo .prompt-choice.active {
+  background:var(--clay-dark);
+  color:white;
+  border-color:var(--clay-dark);
+}
+</style>
+
+<script>
+(() => {
+  const root = document.getElementById("prompt-demo");
+  if (!root || root.dataset.initialized) return;
+  root.dataset.initialized = "true";
+
+  const examples = {
+    vague: {
+      instruction: "Classify this review.",
+      output: `
+        <p>The customer is unhappy with the product because it broke
+        after two days, although they were satisfied with the delivery.</p>
+        <p><strong>Overall sentiment: Negative</strong></p>`,
+      explanation:
+        "A vague prompt leaves the model to decide how to interpret and present the result. It may provide additional commentary or use an unexpected format."
+    },
+    improved: {
+      instruction: `Classify the review as Positive, Negative or Neutral.
+        Consider the overall sentiment. Return only one classification label.`,
+      output: `
+        <div style="display:inline-block; background:#F5E8E1;
+          color:var(--clay-dark); padding:.5rem 1rem;
+          border-radius:8px; font-weight:750;">
+          Negative
+        </div>`,
+      explanation:
+        "The improved prompt defines the categories, explains how to make the decision and specifies the required output format."
+    }
+  };
+
+  const instruction = root.querySelector("#prompt-instruction");
+  const output = root.querySelector("#prompt-output");
+  const explanation = root.querySelector("#prompt-explanation");
+  const buttons = root.querySelectorAll(".prompt-choice");
+
+  function update(mode) {
+    instruction.textContent = examples[mode].instruction;
+    output.innerHTML = examples[mode].output;
+    explanation.textContent = examples[mode].explanation;
+
+    buttons.forEach(button => {
+      const active = button.dataset.mode === mode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  buttons.forEach(button => {
+    button.addEventListener("click", () => update(button.dataset.mode));
+  });
+
+  update("vague");
+})();
+</script>
+```
+
+## 5. Embeddings: finding the right clues
+
+How can a computer tell that two sentences mean similar things? An
+**embedding model** turns each sentence into a list of numbers, like
+coordinates on a map. Sentences with related meanings tend to have similar vector representations.
+
+| Compare "The golfer is struggling to control the clubface" with... | Illustrative Similarity (1 = same direction) |
+|---|---|
+| "The player has difficulty keeping the clubface square" | 0.99 |
+| "The weather is particularly cold today" | 0.31 |
+
+*These scores come from made-up numbers, to show the idea.*
+
+This helps a system search many documents, pull out the relevant ones
+and hand them to the model as clues.
+
+## 6. So does Claude need to sleuth?
+
+| If you want to... | Try... |
+|---|---|
+| Sort reviews or summarise an article | A clear prompt |
+| Solve a multi-step maths or coding problem | Chain of thought or a reasoning model |
+| Ask about your own documents or recent news | Search or retrieval |
+| Rely on the answer for something important | Checking the answer against reliable evidence |
+
+**The best sleuth doesn't think hardest about everything. It works out
+which clues it needs, then checks the evidence before settling on a culprit.*
+
+## Further reading
+
+- Wei et al. (2022), [Chain-of-Thought Prompting Elicits Reasoning in Large Language Models](https://arxiv.org/abs/2201.11903)
+- Brown et al. (2020), [Language Models are Few-Shot Learners](https://arxiv.org/abs/2005.14165)
+- Liu et al. (2021), [Pre-train, Prompt, and Predict](https://arxiv.org/abs/2107.13586)
+- OpenAI, [Prompt engineering guide](https://platform.openai.com/docs/guides/prompt-engineering)
+
